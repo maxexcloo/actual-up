@@ -6,6 +6,7 @@ import { JobRunner } from "../src/job-runner.js";
 import { Metrics } from "../src/metrics.js";
 import { startSchedule } from "../src/schedule.js";
 import type { SyncEngine } from "../src/sync-engine.js";
+import { syncReport } from "./fixtures/sync-report.js";
 
 let stop = () => {};
 afterEach(() => {
@@ -35,7 +36,7 @@ function fixture(enabled = true, mapped = true) {
         ]
       : [],
   });
-  const engine = { reconcile: vi.fn().mockResolvedValue({ failed: 0 }) };
+  const engine = { reconcile: vi.fn().mockResolvedValue(syncReport()) };
   const runner = new JobRunner(new Metrics(), pino({ enabled: false }));
   stop = startSchedule(config, engine as unknown as SyncEngine, runner);
   return { engine, runner };
@@ -85,7 +86,7 @@ describe("automatic reconciliation", () => {
 
   it("retries an incomplete backfill on the next nightly run", async () => {
     const { engine, runner } = fixture();
-    engine.reconcile.mockResolvedValueOnce({ failed: 1 });
+    engine.reconcile.mockResolvedValueOnce(syncReport({ failed: 1 }));
     await runner.drain();
     expect(runner.history[0]?.state).toBe("failure");
     await vi.advanceTimersByTimeAsync(10_000);

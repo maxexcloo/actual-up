@@ -20,8 +20,8 @@ import { UpClient } from "./up-client.js";
 import type { UpClientLike } from "./types.js";
 
 type Discovery = {
-  /** Unset when Actual could not be read. */
-  actual?: Array<{ id: string; name: string }>;
+  /** Null when Actual could not be read, unset before discovery. */
+  actual?: AppState["actualAccounts"] | null;
   up: Map<string, { id: string; name: string; connections: string[] }>;
   unavailable: string[];
 };
@@ -37,6 +37,14 @@ export function registerSettings(
   let discovery: Discovery | undefined;
   let discoveryQueued = false;
   let saving = false;
+  const publicActual = (): AppState["actual"] => ({
+    serverUrl: config.actual.serverUrl,
+    syncId: config.actual.syncId ?? "",
+    method: config.secrets.actual?.method ?? "session",
+    configured: Boolean(config.secrets.actual),
+    encryptionPassword: Boolean(config.secrets.actual?.encryptionPassword),
+  });
+  let savedActual = publicActual();
 
   // Both forms replace the same file; keep validation and live-state updates together.
   const save = async (operation: () => Promise<string>) => {
@@ -51,10 +59,14 @@ export function registerSettings(
 
   const discover = async () => {
     let actual: Discovery["actual"];
-    try {
-      await runtime.actual.sync();
-      actual = await discoverActualAccounts(runtime.actual);
-    } catch {}
+    if (savedActual.configured) {
+      try {
+        await runtime.actual.sync();
+        actual = await discoverActualAccounts(runtime.actual);
+      } catch {
+        actual = null;
+      }
+    }
     const up: Discovery["up"] = new Map();
     const unavailable: string[] = [];
     for (const [connection, client] of runtime.clients) {
@@ -69,15 +81,18 @@ export function registerSettings(
       }
     }
     discovery = { actual, up, unavailable };
+    return discovery;
   };
   const queueDiscovery = () =>
     runner.enqueue("discover", "discover", async () => {
-      await discover();
-      return { ok: true };
+      const result = await discover();
+      return {
+        kind: "discovery",
+        unavailable: result.actual === null || result.unavailable.length > 0,
+      };
     });
 
   const state = (): AppState => {
-    const credentials = config.secrets.actual;
     const accounts = new Map<string, AppState["accounts"][number]>();
     for (const { id, name, connections } of discovery?.up.values() ?? [])
       accounts.set(id, { id, name, connections: [...connections] });
@@ -99,17 +114,11 @@ export function registerSettings(
     return {
       revisions: { mappings: settingsVersion("mappings"), settings: settingsVersion("settings") },
       schedule: { ...config.schedule, nextRun },
-      actual: {
-        serverUrl: config.actual.serverUrl,
-        syncId: config.actual.syncId ?? "",
-        method: credentials?.method ?? "session",
-        configured: Boolean(credentials),
-        encryptionPassword: Boolean(credentials?.encryptionPassword),
-      },
+      actual: savedActual,
       connections: config.up.connections.map(({ id }) => id),
-      actualAccounts: discovery?.actual,
+      actualAccounts: discovery?.actual ?? undefined,
       unavailable: {
-        actual: Boolean(credentials && discovery && !discovery.actual),
+        actual: discovery?.actual === null,
         connections: discovery?.unavailable ?? [],
       },
       accounts: [...accounts.values()],
@@ -203,6 +212,8 @@ export function registerSettings(
       );
     }
     config.up = next.up;
+    savedActual = publicActual();
+    if (moved && discovery) discovery.actual = undefined;
     for (const id of runtime.clients.keys()) if (!ids.has(id)) runtime.clients.delete(id);
     for (const [id, client] of changed) runtime.clients.set(id, client);
     changeSettingsVersion("settings");
@@ -254,12 +265,10 @@ export function registerSettings(
       const accepted = runner.enqueue(
         `backfill:${upAccountId}`,
         "account-backfill",
-        (progress) =>
-          engine.reconcile({
-            since: HISTORY_START,
-            progress,
-            upAccountId,
-          }),
+        async (progress) => ({
+          kind: "sync",
+          report: await engine.reconcile({ since: HISTORY_START, progress, upAccountId }),
+        }),
         { account: alias, mode: "live", since: HISTORY_START, upAccountId },
       );
       if (accepted) queuedBackfills += 1;
@@ -275,7 +284,7 @@ export function registerSettings(
       const accepted = runner.enqueue("settings", "settings", async () => {
         try {
           resolve(await save(operation));
-          return { ok: true };
+          return { kind: "complete" };
         } catch (error) {
           reject(error);
           throw error;
@@ -299,7 +308,7 @@ export function registerSettings(
   };
 
   server.get("/state", async (request, reply) => {
-    if (!discoveryQueued && (config.up.connections.length || config.secrets.actual))
+    if (!discoveryQueued && (config.up.connections.length || savedActual.configured))
       discoveryQueued = queueDiscovery();
     const json = JSON.stringify(state());
     const etag = `"${createHash("sha256").update(json).digest("base64url")}"`;

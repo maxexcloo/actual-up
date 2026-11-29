@@ -8,20 +8,14 @@ import { Metrics } from "../src/metrics.js";
 import { createServer } from "../src/server.js";
 import type { SyncEngine } from "../src/sync-engine.js";
 import type { ActualClient, UpClientLike } from "../src/types.js";
+import { syncReport } from "./fixtures/sync-report.js";
 
 const logger = pino({ enabled: false });
 const otherUpAccountId = "22222222-2222-4222-8222-222222222222";
 const password = "test-password-long-enough";
 const upAccountId = "11111111-1111-4111-8111-111111111111";
 
-const report = {
-  conflicts: 0,
-  deleted: 0,
-  failed: 0,
-  imported: 1,
-  inspected: 1,
-  updated: 0,
-};
+const report = syncReport({ imported: 1, inspected: 1 });
 const servers: Array<Awaited<ReturnType<typeof createServer>>> = [];
 afterEach(async () => {
   for (const server of servers.splice(0)) await server.close();
@@ -179,10 +173,10 @@ describe("operator app", () => {
       expect((await server.inject("/syncz")).statusCode).toBe(200);
       vi.setSystemTime(new Date("2026-10-08T01:50:00Z"));
       expect((await server.inject("/syncz")).json()).toEqual({ status: "stale" });
-      runner.enqueue("account", "account-backfill", async () => report);
+      runner.enqueue("account", "account-backfill", async () => ({ kind: "sync", report }));
       await runner.drain();
       expect((await server.inject("/syncz")).statusCode).toBe(503);
-      runner.enqueue("schedule", "schedule", async () => report);
+      runner.enqueue("schedule", "schedule", async () => ({ kind: "sync", report }));
       await runner.drain();
       expect((await server.inject("/syncz")).statusCode).toBe(200);
     } finally {
@@ -283,7 +277,7 @@ describe("operator app", () => {
     });
     expect(unchanged.statusCode).toBe(304);
     expect(unchanged.body).toBe("");
-    runner.enqueue("schedule", "schedule", async () => report);
+    runner.enqueue("schedule", "schedule", async () => ({ kind: "sync", report }));
     await runner.drain();
     const response = await server.inject({
       headers: { ...headers, "if-none-match": etag },
@@ -293,7 +287,7 @@ describe("operator app", () => {
     expect(response.json().jobs[0]).toMatchObject({
       trigger: "schedule",
       state: "success",
-      result: { imported: 1 },
+      result: { kind: "sync", report: { imported: 1 } },
     });
   });
 
@@ -364,7 +358,10 @@ describe("operator app", () => {
     const { server, runner, engine, config } = await fixture();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
-    runner.enqueue("block", "manual", () => gate);
+    runner.enqueue("block", "manual", async () => {
+      await gate;
+      return { kind: "complete" };
+    });
     try {
       await server.inject({
         headers,

@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { JobRunner } from "../src/job-runner.js";
 import { Metrics } from "../src/metrics.js";
 import { elapsed, plural, stateLabel, summarise } from "../web/src/format.js";
+import { syncReport } from "./fixtures/sync-report.js";
 
 it("shows the active job while a newer job waits, and follows intermediate progress", async () => {
   const runner = new JobRunner(new Metrics(), pino({ enabled: false }));
@@ -17,11 +18,11 @@ it("shows the active job while a newer job waits, and follows intermediate progr
     async (progress) => {
       update = progress;
       await gate;
-      return { failed: 0 };
+      return { kind: "sync", report: syncReport() };
     },
     { account: "spending" },
   );
-  runner.enqueue("b", "validate", async () => ({ ok: true }));
+  runner.enqueue("b", "validate", async () => ({ kind: "complete" }));
   await Promise.resolve();
   update({ account: "spending", completed: 0, stage: "Read Up", total: 1 });
   const running = summarise(runner.history);
@@ -38,17 +39,20 @@ it("shows the active job while a newer job waits, and follows intermediate progr
 
 it("counts only previous activity", async () => {
   const runner = new JobRunner(new Metrics(), pino({ enabled: false }));
-  runner.enqueue("one", "manual", async () => ({ inspected: 0 }));
+  runner.enqueue("one", "manual", async () => ({ kind: "sync", report: syncReport() }));
   await runner.drain();
   expect(summarise(runner.history).recent).toHaveLength(0);
-  runner.enqueue("two", "manual", async () => ({ inspected: 0 }));
+  runner.enqueue("two", "manual", async () => ({ kind: "sync", report: syncReport() }));
   await runner.drain();
   expect(plural(summarise(runner.history).recent.length, "Run")).toBe("1 Run");
 });
 
 it("flags failed syncs and ignores previews as last success", async () => {
   const runner = new JobRunner(new Metrics(), pino({ enabled: false }));
-  runner.enqueue("preview", "dry-run", async () => ({ inspected: 1 }));
+  runner.enqueue("preview", "dry-run", async () => ({
+    kind: "sync",
+    report: syncReport({ preview: true, inspected: 1 }),
+  }));
   runner.enqueue("broken", "manual", async () => {
     throw new Error("upstream");
   });

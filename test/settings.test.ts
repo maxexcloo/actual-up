@@ -14,6 +14,7 @@ import { connectionToken, loadSettings } from "../src/settings-store.js";
 import * as settingsStore from "../src/settings-store.js";
 import { SyncEngine } from "../src/sync-engine.js";
 import type { ActualClient, UpClientLike } from "../src/types.js";
+import { syncReport } from "./fixtures/sync-report.js";
 
 const upId = "11111111-1111-4111-8111-111111111111";
 const secondId = "22222222-2222-4222-8222-222222222222";
@@ -58,7 +59,7 @@ async function fixture() {
       { id: "actual-2", name: "Savings" },
     ]),
   };
-  const engine = { reconcile: vi.fn().mockResolvedValue({ failed: 0, imported: 1 }) };
+  const engine = { reconcile: vi.fn().mockResolvedValue(syncReport({ imported: 1 })) };
   const makeClient = vi.fn().mockReturnValue(client);
   const server = Fastify({ loggerInstance: logger });
   registerSettings(
@@ -145,6 +146,30 @@ describe("browser setup", () => {
     expect(f.client.listAccounts).toHaveBeenCalledTimes(2);
   });
 
+  it.each([false, true])(
+    "reports discovery failures with partial results (Actual fails: %s)",
+    async (actualFails) => {
+      const f = await fixture();
+      if (actualFails) f.actual.sync.mockRejectedValueOnce(new Error("Unavailable"));
+      f.client.listAccounts.mockRejectedValueOnce(new Error("Unavailable"));
+
+      expect((await f.server.inject({ method: "POST", url: "/actions/discover" })).statusCode).toBe(
+        202,
+      );
+      await f.runner.drain();
+
+      const state = await f.state();
+      expect(state.jobs[0]).toMatchObject({
+        trigger: "discover",
+        state: "warning",
+        result: { kind: "discovery", unavailable: true },
+      });
+      expect(state.unavailable).toEqual({ actual: actualFails, connections: ["max"] });
+      if (actualFails) expect(state.actualAccounts).toBeUndefined();
+      else expect(state.actualAccounts).toHaveLength(2);
+    },
+  );
+
   it("persists mappings before backfill, ignores unsynced rows and restores them on restart", async () => {
     const f = await fixture();
     f.engine.reconcile.mockImplementation(async () => {
@@ -208,7 +233,11 @@ describe("browser setup", () => {
   it("saves accounts immediately while a sync is running", async () => {
     const f = await fixture();
     let release!: () => void;
-    f.runner.enqueue("hold", "manual", () => new Promise<void>((resolve) => (release = resolve)));
+    const hold = new Promise<void>((resolve) => (release = resolve));
+    f.runner.enqueue("hold", "manual", async () => {
+      await hold;
+      return { kind: "complete" };
+    });
     try {
       expect((await f.saveMappings([f.row()], false)).statusCode).toBe(200);
       expect(f.config.mappings).toHaveLength(1);
@@ -222,7 +251,12 @@ describe("browser setup", () => {
     const f = await fixture();
     let release!: () => void;
     const hold = new Promise<void>((resolve) => (release = resolve));
-    while (f.runner.enqueue(String(f.runner.depth), "manual", () => hold)) {
+    while (
+      f.runner.enqueue(String(f.runner.depth), "manual", async () => {
+        await hold;
+        return { kind: "complete" };
+      })
+    ) {
       // Fill the queue through its normal entry point.
     }
     try {
@@ -250,7 +284,10 @@ describe("browser setup", () => {
     f.actual.sync.mockClear();
     let release!: () => void;
     const hold = new Promise<void>((resolve) => (release = resolve));
-    f.runner.enqueue("hold", "manual", () => hold);
+    f.runner.enqueue("hold", "manual", async () => {
+      await hold;
+      return { kind: "complete" };
+    });
     try {
       await f.saveMappings([f.row()], false);
       await f.saveMappings([], false);
@@ -299,8 +336,9 @@ describe("browser setup", () => {
     },
   );
 
-  it("rejects account saves while switching Actual budgets", async () => {
+  it("shows the committed budget and rejects account saves while switching Actual budgets", async () => {
     const f = await fixture();
+    const before = await f.state();
     let signalStarted!: () => void;
     let release!: () => void;
     const started = new Promise<void>((resolve) => (signalStarted = resolve));
@@ -314,6 +352,9 @@ describe("browser setup", () => {
     });
     await started;
     try {
+      const during = await f.state();
+      expect(during.actual).toEqual(before.actual);
+      expect(during.revisions).toEqual(before.revisions);
       const response = await f.saveMappings([f.row()], false);
       expect(response.statusCode).toBe(400);
       expect(response.json().error).toContain("already being saved");
@@ -321,6 +362,9 @@ describe("browser setup", () => {
       release();
       await saving;
     }
+    const committed = await f.state();
+    expect(committed.actual.syncId).toBe("new-budget");
+    expect(committed.revisions.settings).not.toBe(before.revisions.settings);
     const restored = await loadSettings(f.config);
     expect(restored.actual.syncId).toBe("new-budget");
     expect(restored.mappings).toEqual([]);

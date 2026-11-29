@@ -3,7 +3,7 @@ import type { Logger } from "pino";
 
 import { ConfigError } from "./errors.js";
 import type { Metrics } from "./metrics.js";
-import type { Job, JobProgress, JobScope, SyncReport } from "./api.js";
+import type { Job, JobProgress, JobResult, JobScope } from "./api.js";
 
 /** One queue owns complete operations, including reads and manual actions. */
 export class JobRunner {
@@ -27,7 +27,7 @@ export class JobRunner {
   enqueue(
     key: string,
     trigger: string,
-    operation: (progress: (value: JobProgress) => void) => Promise<unknown>,
+    operation: (progress: (value: JobProgress) => void) => Promise<JobResult>,
     scope?: JobScope,
   ): boolean {
     if (this.stopping || this.keys.has(key) || this.keys.size >= 32) return false;
@@ -40,16 +40,18 @@ export class JobRunner {
       job.startedAt = new Date().toISOString();
       const stopTimer = this.metrics.jobDuration.startTimer({ trigger });
       try {
-        job.result = await operation((value) => {
+        const result = await operation((value) => {
           job.progress = value;
         });
-        const report = (job.result ?? {}) as Partial<SyncReport>;
-        job.state =
-          (report.failed ?? 0) > 0 || report.publication === "failed"
-            ? "failure"
-            : (report.conflicts ?? 0) > 0
-              ? "warning"
-              : "success";
+        job.result = result;
+        job.state = "success";
+        if (result.kind === "sync") {
+          const { conflicts, failed, publication } = result.report;
+          if (failed > 0 || publication === "failed") job.state = "failure";
+          else if (conflicts > 0) job.state = "warning";
+        } else if (result.kind === "discovery" && result.unavailable) {
+          job.state = "warning";
+        }
       } catch (error) {
         job.state = "failure";
         // Upstream errors can contain bank data; only the app's own messages are logged.
