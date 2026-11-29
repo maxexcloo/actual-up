@@ -10,9 +10,9 @@ import {
 } from "@mantine/core";
 import { IconLogout, IconMoon, IconSun } from "@tabler/icons-react";
 import type { ReactNode } from "react";
-import { send } from "./api";
+import { logout } from "./api";
 
-export function Shell({ children, onSignOut }: { children: ReactNode; onSignOut?: () => void }) {
+export function Shell({ children, signedIn }: { children: ReactNode; signedIn?: boolean }) {
   const { setColorScheme } = useMantineColorScheme();
   const dark = useComputedColorScheme("light") === "dark";
   return (
@@ -32,15 +32,12 @@ export function Shell({ children, onSignOut }: { children: ReactNode; onSignOut?
               >
                 {dark ? <IconSun size={18} /> : <IconMoon size={18} />}
               </ActionIcon>
-              {onSignOut && (
+              {signedIn && (
                 <Button
                   variant="subtle"
                   color="gray"
                   leftSection={<IconLogout size={16} />}
-                  onClick={async () => {
-                    await send("/logout");
-                    onSignOut();
-                  }}
+                  onClick={() => void logout()}
                 >
                   Sign Out
                 </Button>

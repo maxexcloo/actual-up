@@ -1,6 +1,7 @@
 import { schemaResolver, useForm } from "@mantine/form";
 import { useEffect, useRef } from "react";
 import type { z } from "zod";
+import { run } from "./api";
 
 type Errors = Record<string, string | undefined>;
 
@@ -37,9 +38,11 @@ export function useSettingsForm<Values extends Record<string, unknown>>(
   return {
     form,
     /** Submit with the revision the edit started from; clean up after the server accepts it. */
-    submit: (handler: (values: Values, revision: string) => Promise<boolean>) =>
+    submit: (path: string, refresh: () => Promise<void>) =>
       form.onSubmit(async (current) => {
-        if (await handler(current, baseRevision.current)) form.resetDirty();
+        const saved = await run(path, { ...current, revision: baseRevision.current });
+        await refresh();
+        if (saved) form.resetDirty();
       }),
   };
 }

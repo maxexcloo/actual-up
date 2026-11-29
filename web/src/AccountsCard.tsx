@@ -16,7 +16,6 @@ import {
 import type { AppState } from "../../src/api.js";
 import { mappingsForm } from "../../src/schemas.js";
 import { ActionButton } from "./ActionButton";
-import { run } from "./api";
 import { connectionName } from "./format";
 import { SectionHeader } from "./SectionHeader";
 import { useSettingsForm } from "./useSettingsForm";
@@ -67,14 +66,7 @@ export function AccountsCard({
           </Alert>
         )}
         {state.accounts.length ? (
-          <Box
-            component="form"
-            onSubmit={submit(async (values, revision) => {
-              const saved = await run("/mappings", { ...values, revision });
-              await refresh();
-              return saved;
-            })}
-          >
+          <Box component="form" onSubmit={submit("/mappings", refresh)}>
             <Fieldset variant="unstyled" disabled={form.submitting}>
               <Stack>
                 <Table.ScrollContainer minWidth={640}>
