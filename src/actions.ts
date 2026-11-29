@@ -4,7 +4,6 @@ import type { Logger } from "pino";
 
 import type { ActionResponse } from "./api.js";
 import type { AppConfig } from "./config.js";
-import { ConfigError } from "./errors.js";
 import type { Runtime } from "./runtime.js";
 import { syncForm } from "./schemas.js";
 
@@ -28,19 +27,13 @@ export function registerActions(
     const accepted = runner.enqueue(
       `manual:${JSON.stringify(parsed.data)}`,
       mode === "dry-run" ? "dry-run" : since ? "backfill" : "manual",
-      async (progress) => {
-        const mapping = upAccountId
-          ? config.mappings.find((entry) => entry.upAccountId === upAccountId)
-          : undefined;
-        if (upAccountId && !mapping)
-          throw new ConfigError("The account was disconnected before this sync started.");
-        return engine.reconcile({
+      (progress) =>
+        engine.reconcile({
           dryRun: mode === "dry-run",
-          mappingAliases: mapping ? [mapping.alias] : undefined,
           since: since || undefined,
           progress,
-        });
-      },
+          upAccountId: upAccountId || undefined,
+        }),
       { account: selected?.alias, mode, since, upAccountId },
     );
     return reply.code(accepted ? 202 : 409).send(queued(accepted));

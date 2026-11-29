@@ -18,10 +18,9 @@ const IMPORT_PREFIX = "up:";
 const END_DATE = "2999-12-31";
 
 type Change = {
+  categoryId?: string;
   converted: ActualImportTransaction;
   current?: ActualTransaction;
-  transferPayee?: ActualPayee;
-  up: UpTransaction;
 };
 
 type CategoryUpdate = {
@@ -35,6 +34,7 @@ type SyncOptions = {
   mappingAliases?: string[];
   since?: string;
   progress?: (value: JobProgress) => void;
+  upAccountId?: string;
 };
 
 export class SyncEngine {
@@ -86,16 +86,18 @@ export class SyncEngine {
     const since = normaliseSince(
       options.since ?? lookbackTimestamp(this.config.schedule.lookbackDays),
     );
-    const mappings = this.config.mappings.filter(
-      ({ alias }) => !options.mappingAliases || options.mappingAliases.includes(alias),
-    );
-    if (
-      options.mappingAliases?.some((alias) => !mappings.some((mapping) => mapping.alias === alias))
-    )
+    const allMappings = this.config.mappings;
+    const { mappingAliases, upAccountId } = options;
+    const mappings = upAccountId
+      ? allMappings.filter((mapping) => mapping.upAccountId === upAccountId)
+      : allMappings.filter(({ alias }) => !mappingAliases || mappingAliases.includes(alias));
+    if (upAccountId && !mappings.length)
+      throw new ConfigError("The account was disconnected before this sync started.");
+    if (mappingAliases?.some((alias) => !mappings.some((mapping) => mapping.alias === alias)))
       throw new ConfigError("Unknown account alias");
     options.progress?.({ stage: "Refresh Actual" });
     await this.actual.sync();
-    const transferPayees = await this.transferPayees();
+    const transferPayees = await this.transferPayees(allMappings);
     let completed = 0;
     for (const mapping of mappings) {
       const accountReport = {
@@ -188,12 +190,12 @@ export class SyncEngine {
     const changes = transactions.map((up): Change => {
       const current = existing.get(importedId(up.id));
       const transferAccount = up.relationships.transferAccount?.data?.id;
-      const target = transferAccount
-        ? this.config.mappings.find(({ upAccountId }) => upAccountId === transferAccount)
-        : undefined;
-      const transferPayee = target ? transferPayees.get(target.actualAccountId) : undefined;
+      const transferPayee = transferAccount ? transferPayees.get(transferAccount) : undefined;
+      const upCategoryId = up.relationships.category?.data?.id;
+      const categoryId =
+        upCategoryId && !transferPayee ? this.config.categoryMappings[upCategoryId] : undefined;
       const converted = convertTransaction(up, mapping, this.config, current, transferPayee);
-      return { converted, current, transferPayee, up };
+      return { categoryId, converted, current };
     });
     report.inspected += changes.length;
     if (dryRun) for (const change of changes) this.preview(mapping, change, report);
@@ -209,16 +211,9 @@ export class SyncEngine {
 
   private preview(
     mapping: AccountMapping,
-    { converted, current, transferPayee, up }: Change,
+    { categoryId, converted, current }: Change,
     report: SyncCounts,
   ): void {
-    const category = up.relationships.category?.data?.id;
-    const categoryChange =
-      current &&
-      !current.category &&
-      category &&
-      this.config.categoryMappings[category] &&
-      !transferPayee;
     const changed =
       !current ||
       current.amount !== converted.amount ||
@@ -226,7 +221,7 @@ export class SyncEngine {
       current.cleared !== converted.cleared ||
       current.imported_payee !== converted.imported_payee ||
       (converted.payee !== undefined && current.payee !== converted.payee) ||
-      Boolean(categoryChange);
+      (!current.category && Boolean(categoryId));
     const action = !current ? "would-import" : changed ? "would-update" : "unchanged";
     this.metrics.transactions.inc({ account: mapping.alias, action });
     if (!current) report.imported += 1;
@@ -252,7 +247,7 @@ export class SyncEngine {
     // New Up IDs that Actual matched to an existing unimported transaction are updates.
     let added = result.added.length;
     const categoryUpdates: CategoryUpdate[] = [];
-    for (const { converted, current, transferPayee, up } of changes) {
+    for (const { categoryId, converted, current } of changes) {
       const action = current
         ? updated.has(current.id)
           ? "updated"
@@ -262,9 +257,7 @@ export class SyncEngine {
           : "updated";
       this.metrics.transactions.inc({ account: mapping.alias, action });
       report[action] += 1;
-      const upCategoryId = up.relationships.category?.data?.id;
-      const categoryId = upCategoryId ? this.config.categoryMappings[upCategoryId] : undefined;
-      if (categoryId && !transferPayee)
+      if (categoryId)
         categoryUpdates.push({
           categoryId,
           importedId: converted.imported_id,
@@ -341,12 +334,16 @@ export class SyncEngine {
     );
   }
 
-  private async transferPayees(): Promise<Map<string, ActualPayee>> {
-    return new Map(
-      (await this.actual.getPayees())
-        .filter(({ transfer_acct }) => transfer_acct)
-        .map((payee) => [payee.transfer_acct!, payee]),
+  private async transferPayees(mappings: AccountMapping[]): Promise<Map<string, ActualPayee>> {
+    const byActualId = new Map(
+      (await this.actual.getPayees()).map((payee) => [payee.transfer_acct, payee]),
     );
+    const byUpId = new Map<string, ActualPayee>();
+    for (const { actualAccountId, upAccountId } of mappings) {
+      const payee = byActualId.get(actualAccountId);
+      if (payee) byUpId.set(upAccountId, payee);
+    }
+    return byUpId;
   }
 
   private async withConnectionFallback<T>(

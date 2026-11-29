@@ -355,43 +355,31 @@ describe("operator app", () => {
       dryRun: true,
       progress: expect.any(Function),
       since: "2025-01-01",
-      mappingAliases: ["spending"],
+      upAccountId,
     });
     expect(runner.history[0]?.state).toBe("success");
   });
 
-  it.each(["renamed", "disconnected"])(
-    "keeps queued account syncs scoped when their mapping is %s",
-    async (change) => {
-      const { server, runner, engine, config } = await fixture();
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      runner.enqueue("block", "manual", () => gate);
+  it("keeps a queued sync scoped to its Up account after its mapping is renamed", async () => {
+    const { server, runner, engine, config } = await fixture();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    runner.enqueue("block", "manual", () => gate);
+    try {
       await server.inject({
         headers,
         method: "POST",
         payload: { mode: "live", upAccountId },
         url: "/actions/sync",
       });
-      if (change === "renamed") config.mappings[0]!.alias = "new-name";
-      else config.mappings = [];
+      config.mappings = [{ ...config.mappings[0]!, alias: "new-name" }];
+    } finally {
       release();
       await runner.drain();
-      if (change === "renamed") {
-        expect(engine.reconcile).toHaveBeenCalledWith(
-          expect.objectContaining({
-            mappingAliases: ["new-name"],
-          }),
-        );
-        expect(runner.history[0]?.state).toBe("success");
-      } else {
-        expect(engine.reconcile).not.toHaveBeenCalled();
-        expect(runner.history[0]?.state).toBe("failure");
-      }
-    },
-  );
+    }
+    expect(engine.reconcile).toHaveBeenCalledWith(expect.objectContaining({ upAccountId }));
+    expect(runner.history[0]?.state).toBe("success");
+  });
 
   it("retries a failed sync against its original account after its alias is reused", async () => {
     const { server, runner, engine, config } = await fixture();
@@ -423,9 +411,7 @@ describe("operator app", () => {
     });
     expect(retry.statusCode).toBe(202);
     await runner.drain();
-    expect(engine.reconcile).toHaveBeenLastCalledWith(
-      expect.objectContaining({ mappingAliases: ["renamed"] }),
-    );
+    expect(engine.reconcile).toHaveBeenLastCalledWith(expect.objectContaining({ upAccountId }));
   });
 
   it("shows only safe log fields in the browser", async () => {

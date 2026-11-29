@@ -254,16 +254,12 @@ export function registerSettings(
       const accepted = runner.enqueue(
         `backfill:${upAccountId}`,
         "account-backfill",
-        async (progress) => {
-          const mapping = config.mappings.find((entry) => entry.upAccountId === upAccountId);
-          if (!mapping)
-            throw new ConfigError("The account was disconnected before this backfill started.");
-          return engine.reconcile({
+        (progress) =>
+          engine.reconcile({
             since: HISTORY_START,
-            mappingAliases: [mapping.alias],
             progress,
-          });
-        },
+            upAccountId,
+          }),
         { account: alias, mode: "live", since: HISTORY_START, upAccountId },
       );
       if (accepted) queuedBackfills += 1;

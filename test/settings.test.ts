@@ -12,7 +12,7 @@ import { Metrics } from "../src/metrics.js";
 import { registerSettings } from "../src/settings.js";
 import { connectionToken, loadSettings } from "../src/settings-store.js";
 import * as settingsStore from "../src/settings-store.js";
-import type { SyncEngine } from "../src/sync-engine.js";
+import { SyncEngine } from "../src/sync-engine.js";
 import type { ActualClient, UpClientLike } from "../src/types.js";
 
 const upId = "11111111-1111-4111-8111-111111111111";
@@ -160,7 +160,7 @@ describe("browser setup", () => {
     expect(f.engine.reconcile).toHaveBeenCalledWith({
       since: "1970-01-01",
       progress: expect.any(Function),
-      mappingAliases: ["spending"],
+      upAccountId: upId,
     });
     const restored = await loadSettings(parseConfig({ ...f.config, mappings: [] }));
     expect(restored.mappings.map(({ upAccountId }) => upAccountId)).toEqual([upId]);
@@ -239,6 +239,15 @@ describe("browser setup", () => {
 
   it("does not record a successful sync for a disconnected account's backfill", async () => {
     const f = await fixture();
+    const engine = new SyncEngine(
+      f.config,
+      f.actual as unknown as ActualClient,
+      f.clients,
+      new Metrics(),
+      pino({ enabled: false }),
+    );
+    f.engine.reconcile.mockImplementation(engine.reconcile.bind(engine));
+    f.actual.sync.mockClear();
     let release!: () => void;
     const hold = new Promise<void>((resolve) => (release = resolve));
     f.runner.enqueue("hold", "manual", () => hold);
@@ -249,7 +258,8 @@ describe("browser setup", () => {
       release();
       await f.runner.drain();
     }
-    expect(f.engine.reconcile).not.toHaveBeenCalled();
+    expect(f.engine.reconcile).toHaveBeenCalledWith(expect.objectContaining({ upAccountId: upId }));
+    expect(f.actual.sync).not.toHaveBeenCalled();
     expect(f.runner.history.find(({ trigger }) => trigger === "account-backfill")?.state).toBe(
       "failure",
     );

@@ -164,9 +164,11 @@ class StubUp implements UpClientLike {
 }
 
 function engine(actual: MemoryActual, first: StubUp, second = new StubUp([])) {
+  const settings = config();
   return {
+    settings,
     value: new SyncEngine(
-      config(),
+      settings,
       actual,
       new Map([
         ["first", first],
@@ -186,6 +188,43 @@ describe("sync engine", () => {
       "Unknown account alias",
     );
     expect(actual.syncs).toBe(0);
+  });
+
+  it("keeps a scoped transfer tied to the mappings at the start of the run", async () => {
+    const actual = new MemoryActual();
+    const targetUpId = "33333333-3333-4333-8333-333333333333";
+    actual.payees.push({ id: "transfer-payee", name: "Savings", transfer_acct: "actual-savings" });
+    const transfer = transaction();
+    transfer.relationships.transferAccount = { data: { id: targetUpId, type: "accounts" } };
+    const up = new StubUp([transfer]);
+    const { settings, value } = engine(actual, up);
+    const source = settings.mappings[0]!;
+    settings.mappings = [
+      source,
+      {
+        actualAccountId: "actual-savings",
+        alias: "savings",
+        connections: ["first"],
+        upAccountId: targetUpId,
+      },
+    ];
+
+    vi.spyOn(up, "listTransactions").mockImplementationOnce(async () => {
+      await Promise.resolve();
+      settings.mappings = [source];
+      return [transfer];
+    });
+    const write = vi.spyOn(actual, "importTransactions");
+
+    const report = await value.reconcile({ upAccountId });
+    expect(report.accounts.map(({ account }) => account)).toEqual(["joint-spending"]);
+    expect(write).toHaveBeenLastCalledWith("actual-spending", [
+      expect.objectContaining({ payee: "transfer-payee" }),
+    ]);
+    expect(actual.transactions[0]?.category).toBeUndefined();
+
+    await value.reconcile({ upAccountId });
+    expect(actual.transactions[0]?.category).toBe("actual-food");
   });
 
   it("falls back between joint-account tokens and remains idempotent", async () => {
