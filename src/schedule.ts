@@ -16,10 +16,15 @@ export function startSchedule(
     if (!config.mappings.length) return;
     const trigger = backfill ? "automatic-backfill" : "schedule";
     const since = backfill ? { since: HISTORY_START } : {};
-    runner.enqueue(trigger, trigger, (progress) => engine.reconcile({ ...since, progress }), {
-      mode: "live",
-      ...since,
-    });
+    runner.enqueue(
+      trigger,
+      trigger,
+      async (progress) => ({
+        kind: "sync",
+        report: await engine.reconcile({ ...since, progress }),
+      }),
+      { mode: "live", ...since },
+    );
   };
   const options = { paused: true, timezone: config.schedule.timezone };
   const recent = new Cron(config.schedule.cron, options, () => reconcile(false));

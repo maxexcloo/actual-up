@@ -1,4 +1,4 @@
-import type { AccountIssue, Job, JobState, SyncCounts, SyncReport } from "../../src/api.js";
+import type { AccountIssue, Job, JobState, SyncCounts } from "../../src/api.js";
 
 export const syncTriggers = new Set([
   "account-backfill",
@@ -100,9 +100,6 @@ export const reportFields = [
   "conflicts",
   "failed",
 ] as const satisfies ReadonlyArray<keyof SyncCounts>;
-
-export const isReport = (value: unknown): value is SyncReport =>
-  typeof value === "object" && value !== null && "inspected" in value;
 
 export const accountIssues: Record<AccountIssue, string> = {
   "up-unavailable": "Could not read Up. Test this account’s Up connections and retry.",

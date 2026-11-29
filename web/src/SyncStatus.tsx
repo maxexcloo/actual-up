@@ -14,14 +14,13 @@ import {
 import { schemaResolver, useForm } from "@mantine/form";
 import { useInterval } from "@mantine/hooks";
 import { useEffect, useState } from "react";
-import type { AppState, Job, SyncReport } from "../../src/api.js";
+import type { AppState, Job, JobResult } from "../../src/api.js";
 import { syncForm } from "../../src/schemas.js";
 import { ActionButton } from "./ActionButton";
 import {
   accountIssues,
   elapsed,
   formatTime,
-  isReport,
   plural,
   reportFields,
   stateColour,
@@ -196,7 +195,7 @@ function JobDetails({
           and retry. No completed result was received.
         </Alert>
       )}
-      {job.result !== undefined && <JobResult result={job.result} />}
+      {job.result !== undefined && <JobResultDetails result={job.result} />}
       {retryable && (
         <ActionButton
           path="/actions/sync"
@@ -222,13 +221,11 @@ const proposed: Record<string, string> = {
   deleted: "Would Delete",
 };
 
-function JobResult({ result }: { result: unknown }) {
-  if (!isReport(result)) {
-    if (typeof result === "object" && result !== null && "ok" in result && result.ok === true)
-      return <Text>Operation completed successfully.</Text>;
-    return null;
-  }
-  const report: SyncReport = result;
+function JobResultDetails({ result }: { result: JobResult }) {
+  if (result.kind === "discovery" && result.unavailable)
+    return <Alert color="amber">Some accounts could not be read. See Accounts for details.</Alert>;
+  if (result.kind !== "sync") return <Text>Operation completed successfully.</Text>;
+  const { report } = result;
   const { preview } = report;
   return (
     <Stack gap="sm">

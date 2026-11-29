@@ -27,13 +27,15 @@ export function registerActions(
     const accepted = runner.enqueue(
       `manual:${JSON.stringify(parsed.data)}`,
       mode === "dry-run" ? "dry-run" : since ? "backfill" : "manual",
-      (progress) =>
-        engine.reconcile({
+      async (progress) => ({
+        kind: "sync",
+        report: await engine.reconcile({
           dryRun: mode === "dry-run",
-          since: since || undefined,
           progress,
+          since: since || undefined,
           upAccountId: upAccountId || undefined,
         }),
+      }),
       { account: selected?.alias, mode, since, upAccountId },
     );
     return reply.code(accepted ? 202 : 409).send(queued(accepted));
@@ -42,7 +44,7 @@ export function registerActions(
   server.post("/actions/validate", async (_request, reply) => {
     const accepted = runner.enqueue("manual", "validate", async () => {
       for (const client of clients.values()) await client.ping();
-      return { ok: true, ...(await engine.validate()) };
+      return { kind: "complete", ...(await engine.validate()) };
     });
     return reply.code(accepted ? 202 : 409).send(queued(accepted));
   });

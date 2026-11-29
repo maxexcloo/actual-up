@@ -22,7 +22,7 @@ export type Job = {
   state: JobState;
   startedAt?: string;
   finishedAt?: string;
-  result?: unknown;
+  result?: JobResult;
   progress?: JobProgress;
   scope?: JobScope;
 };
@@ -45,6 +45,11 @@ export type SyncReport = SyncCounts & {
   /** Set on live runs only. */
   publication?: "published" | "failed";
 };
+
+export type JobResult =
+  | { kind: "complete"; actualVersion?: string }
+  | { kind: "discovery"; unavailable: boolean }
+  | { kind: "sync"; report: SyncReport };
 
 export type LogEntry = {
   time: string;
