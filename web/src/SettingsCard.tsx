@@ -18,7 +18,6 @@ import { IconTrash } from "@tabler/icons-react";
 import type { AppState } from "../../src/api.js";
 import { settingsForm } from "../../src/schemas.js";
 import { ActionButton } from "./ActionButton";
-import { run } from "./api";
 import { connectionName } from "./format";
 import { SectionHeader } from "./SectionHeader";
 import { useSettingsForm } from "./useSettingsForm";
@@ -74,14 +73,7 @@ export function SettingsCard({
             />
           </Accordion.Control>
           <Accordion.Panel>
-            <Box
-              component="form"
-              onSubmit={submit(async (values, revision) => {
-                const saved = await run("/settings", { ...values, revision });
-                await refresh();
-                return saved;
-              })}
-            >
+            <Box component="form" onSubmit={submit("/settings", refresh)}>
               <Fieldset variant="unstyled" disabled={form.submitting}>
                 <Stack>
                   <SimpleGrid cols={{ base: 1, sm: 2 }}>
