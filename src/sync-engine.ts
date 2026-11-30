@@ -242,10 +242,7 @@ export class SyncEngine {
     if (result.errors.length > 0) {
       throw new Error("Actual transaction import failed");
     }
-    const refreshed = await this.existingTransactions(
-      mapping,
-      changes.map(({ converted }) => converted.imported_id),
-    );
+    const refreshed = await this.existingTransactions(mapping);
     const added = new Set(result.added);
     const updated = new Set(result.updated);
     const categoryUpdates: CategoryUpdate[] = [];
@@ -318,12 +315,8 @@ export class SyncEngine {
   /** Read all history: settlement and Actual rules can move dates outside the Up window. */
   private async existingTransactions(
     mapping: AccountMapping,
-    importedIds?: string[],
   ): Promise<Map<string, ActualTransaction>> {
-    const values = await this.actual.getTransactions(
-      mapping.actualAccountId,
-      importedIds ? { $oneof: importedIds } : { $like: `${IMPORT_PREFIX}%` },
-    );
+    const values = await this.actual.getTransactions(mapping.actualAccountId, IMPORT_PREFIX);
     return new Map(
       values
         .filter(({ imported_id }) => imported_id?.startsWith(IMPORT_PREFIX))

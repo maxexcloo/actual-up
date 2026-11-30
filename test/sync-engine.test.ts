@@ -8,7 +8,6 @@ import type {
   ActualAccount,
   ActualCategory,
   ActualClient,
-  ActualImportedIdFilter,
   ActualImportResult,
   ActualImportTransaction,
   ActualPayee,
@@ -92,14 +91,12 @@ class MemoryActual implements ActualClient {
   async getPayees() {
     return this.payees;
   }
-  async getTransactions(accountId: string, importedId: ActualImportedIdFilter) {
+  async getTransactions(accountId: string, importedIdPrefix: string) {
     return structuredClone(
-      this.transactions.filter(({ account, imported_id }) => {
-        if (account !== accountId || !imported_id) return false;
-        return "$oneof" in importedId
-          ? importedId.$oneof.includes(imported_id)
-          : imported_id.startsWith(importedId.$like.slice(0, -1));
-      }),
+      this.transactions.filter(
+        ({ account, imported_id }) =>
+          account === accountId && imported_id?.startsWith(importedIdPrefix),
+      ),
     );
   }
   async importTransactions(
@@ -463,10 +460,7 @@ describe("sync engine", () => {
       imported: 100,
     });
     expect(read).toHaveBeenCalledTimes(2);
-    expect(read).toHaveBeenNthCalledWith(1, expect.any(String), { $like: "up:%" });
-    expect(read).toHaveBeenNthCalledWith(2, expect.any(String), {
-      $oneof: transactions.map(({ id }) => `up:${id}`),
-    });
+    expect(read).toHaveBeenCalledWith(expect.any(String), "up:");
     expect(write).toHaveBeenCalledTimes(1);
     expect(actual.transactions[0]?.category).toBe("rule-category");
     expect(actual.transactions.slice(1).every(({ category }) => category === "actual-food")).toBe(

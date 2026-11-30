@@ -39,7 +39,6 @@ export type ActualAccount = Item<typeof actual.getAccounts>;
 export type ActualCategory = Item<typeof actual.getCategories>;
 export type ActualPayee = Item<typeof actual.getPayees>;
 export type ActualTransaction = Item<typeof actual.getTransactions>;
-export type ActualImportedIdFilter = { $like: string } | { $oneof: string[] };
 /** Every Up import carries its amount and `up:` identity. */
 export type ActualImportTransaction = Parameters<typeof actual.importTransactions>[1][number] & {
   amount: number;
@@ -57,10 +56,7 @@ export interface ActualClient {
   getCategories(): Promise<ActualCategory[]>;
   getPayees(): Promise<ActualPayee[]>;
   getServerVersion(): Promise<string>;
-  getTransactions(
-    accountId: string,
-    importedId: ActualImportedIdFilter,
-  ): Promise<ActualTransaction[]>;
+  getTransactions(accountId: string, importedIdPrefix: string): Promise<ActualTransaction[]>;
   importTransactions(
     accountId: string,
     transactions: ActualImportTransaction[],
