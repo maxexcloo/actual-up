@@ -137,6 +137,7 @@ describe("operator app", () => {
     for (const url of ["/", "/login"]) {
       const shell = await server.inject(url);
       expect(shell.statusCode).toBe(200);
+      expect((await server.inject({ method: "HEAD", url })).statusCode).toBe(200);
       expect(shell.body).toContain('<div id="root">');
       const nonce = /'nonce-([^']+)'/.exec(String(shell.headers["content-security-policy"]))?.[1];
       expect(nonce).toBeTruthy();
@@ -144,6 +145,7 @@ describe("operator app", () => {
     }
     const script = /src="(\/assets\/[^"]+\.js)"/.exec((await server.inject("/")).body)?.[1];
     expect((await server.inject(script!)).statusCode).toBe(200);
+    expect((await server.inject({ method: "HEAD", url: script! })).statusCode).toBe(200);
     for (const url of ["/state", "/settings"])
       expect((await server.inject(url)).statusCode).toBe(401);
     expect(
@@ -163,6 +165,25 @@ describe("operator app", () => {
     expect(state.json().schedule.enabled).toBe(true);
     expect(state.headers["cache-control"]).toBe("no-store");
     expect(state.body).not.toContain(password);
+  });
+
+  it("reports sync readiness when the shared validator succeeds despite an unavailable key", async () => {
+    const { client, runner, server } = await fixture();
+    client.ping.mockRejectedValue(new Error("Unavailable Up key"));
+
+    expect(
+      (await server.inject({ method: "POST", url: "/actions/validate", headers })).statusCode,
+    ).toBe(202);
+    await runner.drain();
+
+    const state = await server.inject({ headers, url: "/state" });
+    expect(state.json<AppState>().jobs).toContainEqual(
+      expect.objectContaining({
+        result: { actualVersion: "26.10.0", kind: "complete" },
+        state: "success",
+        trigger: "validate",
+      }),
+    );
   });
 
   it("reports unattended sync as stale after three missed scheduled runs", async () => {

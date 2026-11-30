@@ -19,6 +19,10 @@ import { registerSettings } from "./settings.js";
 import { startSchedule } from "./schedule.js";
 
 declare module "fastify" {
+  interface FastifyContextConfig {
+    public?: boolean;
+  }
+
   interface FastifyRequest {
     styleNonce: string;
   }
@@ -29,7 +33,7 @@ declare module "fastify" {
 
 const sessionCookie = "actual_up_session";
 const sessionLifetime = 8 * 60 * 60 * 1000;
-const probePaths = new Set(["/livez", "/readyz", "/syncz", "/metrics"]);
+const publicRoute = { config: { public: true } };
 const contentTypes: Record<string, string> = {
   ".css": "text/css",
   ".html": "text/html",
@@ -81,8 +85,6 @@ export async function createServer(config: AppConfig, runtime: Runtime) {
   const index = assets.get("/index.html")?.[1].toString("utf8");
   if (!index) throw new ConfigError("The browser app is missing; run the build first.");
   assets.delete("/index.html");
-  // The app shell carries no data, so it loads before sign-in like its assets.
-  const shellPaths = new Set(["/", "/login"]);
   const server = Fastify({
     bodyLimit: 65_536,
     logController: new LogController({ disableRequestLogging: true }),
@@ -121,10 +123,10 @@ export async function createServer(config: AppConfig, runtime: Runtime) {
     server.getDefaultJsonParser("error", "error"),
   );
 
-  server.get("/livez", async () => ({ status: "ok" }));
-  server.get("/readyz", async () => ({ status: "ready" }));
+  server.get("/livez", publicRoute, async () => ({ status: "ok" }));
+  server.get("/readyz", publicRoute, async () => ({ status: "ready" }));
   const started = Date.now() / 1000;
-  server.get("/syncz", async (_request, reply) => {
+  server.get("/syncz", publicRoute, async (_request, reply) => {
     if (!config.schedule.enabled || !config.mappings.length) return { status: "ok" };
     const cron = new Cron(config.schedule.cron, { timezone: config.schedule.timezone });
     // Unattended sync is stale once three scheduled runs pass without a success.
@@ -138,7 +140,7 @@ export async function createServer(config: AppConfig, runtime: Runtime) {
     const stale = Math.max(started, ...successes) < due.getTime() / 1000;
     return reply.code(stale ? 503 : 200).send({ status: stale ? "stale" : "ok" });
   });
-  server.get("/metrics", async (_request, reply) => {
+  server.get("/metrics", publicRoute, async (_request, reply) => {
     reply.header("Content-Type", metrics.registry.contentType);
     return metrics.registry.metrics();
   });
@@ -154,8 +156,6 @@ export async function createServer(config: AppConfig, runtime: Runtime) {
       "Content-Security-Policy",
       `default-src 'none'; script-src 'self'; style-src 'self' 'nonce-${nonce}'; font-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
     );
-    const path = request.url.split("?")[0]!;
-    if (probePaths.has(path)) return;
     if (request.method === "POST") {
       const origin = request.headers.origin;
       const expected = config.server.publicUrl
@@ -165,17 +165,15 @@ export async function createServer(config: AppConfig, runtime: Runtime) {
         return reply.code(403).send({ error: "Request origin does not match this app" });
       }
     }
-    if (request.method === "GET" && (shellPaths.has(path) || assets.has(path))) return;
-    if (request.method === "POST" && path === "/login") return;
-    if (request.session.authenticated !== true)
+    if (!request.routeOptions.config.public && request.session.authenticated !== true)
       return reply.code(401).send({ error: "Sign in to continue" });
   });
 
-  for (const path of shellPaths)
-    server.get(path, async (request, reply) =>
+  for (const path of ["/", "/login"])
+    server.get(path, publicRoute, async (request, reply) =>
       reply.type("text/html").send(index.replaceAll("%STYLE_NONCE%", request.styleNonce)),
     );
-  server.post("/login", async (request, reply) => {
+  server.post("/login", publicRoute, async (request, reply) => {
     const parsed = loginForm.safeParse(request.body);
     if (!parsed.success)
       return reply.code(400).send({ error: "Enter your username and password." });
@@ -203,7 +201,7 @@ export async function createServer(config: AppConfig, runtime: Runtime) {
   registerActions(server, config, runtime);
 
   for (const [path, [type, body]] of assets)
-    server.get(path, async (_request, reply) => {
+    server.get(path, publicRoute, async (_request, reply) => {
       // Built asset names contain content hashes, so they never change.
       if (path.startsWith("/assets/"))
         reply.header("Cache-Control", "public, max-age=31536000, immutable");
