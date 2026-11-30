@@ -8,6 +8,7 @@ import type {
   ActualAccount,
   ActualCategory,
   ActualClient,
+  ActualImportedIdFilter,
   ActualImportResult,
   ActualImportTransaction,
   ActualPayee,
@@ -91,11 +92,14 @@ class MemoryActual implements ActualClient {
   async getPayees() {
     return this.payees;
   }
-  async getTransactions(accountId: string, startDate: string, endDate: string) {
+  async getTransactions(accountId: string, importedId: ActualImportedIdFilter) {
     return structuredClone(
-      this.transactions.filter(
-        ({ account, date }) => account === accountId && date >= startDate && date <= endDate,
-      ),
+      this.transactions.filter(({ account, imported_id }) => {
+        if (account !== accountId || !imported_id) return false;
+        return "$oneof" in importedId
+          ? importedId.$oneof.includes(imported_id)
+          : imported_id.startsWith(importedId.$like.slice(0, -1));
+      }),
     );
   }
   async importTransactions(
@@ -459,6 +463,10 @@ describe("sync engine", () => {
       imported: 100,
     });
     expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenNthCalledWith(1, expect.any(String), { $like: "up:%" });
+    expect(read).toHaveBeenNthCalledWith(2, expect.any(String), {
+      $oneof: transactions.map(({ id }) => `up:${id}`),
+    });
     expect(write).toHaveBeenCalledTimes(1);
     expect(actual.transactions[0]?.category).toBe("rule-category");
     expect(actual.transactions.slice(1).every(({ category }) => category === "actual-food")).toBe(
@@ -472,6 +480,29 @@ describe("sync engine", () => {
       unchanged: 100,
     });
     expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts skipped inputs and split imports by Up identity", async () => {
+    const actual = new MemoryActual();
+    const skipped = { ...transaction(), id: "skipped" };
+    const imported = { ...transaction(), id: "imported" };
+    const importTransactions = actual.importTransactions.bind(actual);
+    vi.spyOn(actual, "importTransactions").mockImplementation(async (account, transactions) => {
+      const result = await importTransactions(
+        account,
+        transactions.filter(({ imported_id }) => imported_id !== "up:skipped"),
+      );
+      return { ...result, added: [...result.added, "split-child"] };
+    });
+
+    const { value } = engine(actual, new StubUp([skipped, imported]));
+    expect(await value.reconcile()).toMatchObject({
+      failed: 0,
+      imported: 1,
+      inspected: 2,
+      skipped: 1,
+      updated: 0,
+    });
   });
 
   it("preserves categories for mapped transfers and applies category mappings once no longer a transfer", async () => {
