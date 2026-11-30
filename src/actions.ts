@@ -11,7 +11,7 @@ import { syncForm } from "./schemas.js";
 export function registerActions(
   server: FastifyInstance<Server, IncomingMessage, ServerResponse, Logger>,
   config: AppConfig,
-  { clients, engine, runner }: Runtime,
+  { engine, runner }: Runtime,
 ) {
   const queued = (accepted: boolean): ActionResponse =>
     accepted
@@ -42,10 +42,10 @@ export function registerActions(
   });
 
   server.post("/actions/validate", async (_request, reply) => {
-    const accepted = runner.enqueue("manual", "validate", async () => {
-      for (const client of clients.values()) await client.ping();
-      return { kind: "complete", ...(await engine.validate()) };
-    });
+    const accepted = runner.enqueue("manual", "validate", async () => ({
+      kind: "complete",
+      ...(await engine.validate()),
+    }));
     return reply.code(accepted ? 202 : 409).send(queued(accepted));
   });
 }

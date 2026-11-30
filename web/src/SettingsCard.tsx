@@ -171,7 +171,7 @@ export function SettingsCard({
                       </Button>
                       {actual.configured && (
                         <ActionButton path="/actions/validate" refresh={refresh} variant="default">
-                          Check Connections
+                          Check Sync Connections
                         </ActionButton>
                       )}
                     </Group>
