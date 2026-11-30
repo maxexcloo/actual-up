@@ -15,7 +15,6 @@ import type {
 } from "./types.js";
 
 const IMPORT_PREFIX = "up:";
-const END_DATE = "2999-12-31";
 
 type Change = {
   categoryId?: string;
@@ -25,7 +24,7 @@ type Change = {
 
 type CategoryUpdate = {
   categoryId: string;
-  importedId: string;
+  transaction: ActualTransaction;
   unchanged: boolean;
 };
 
@@ -243,25 +242,29 @@ export class SyncEngine {
     if (result.errors.length > 0) {
       throw new Error("Actual transaction import failed");
     }
+    const refreshed = await this.existingTransactions(
+      mapping,
+      changes.map(({ converted }) => converted.imported_id),
+    );
+    const added = new Set(result.added);
     const updated = new Set(result.updated);
-    // New Up IDs that Actual matched to an existing unimported transaction are updates.
-    let added = result.added.length;
     const categoryUpdates: CategoryUpdate[] = [];
-    for (const { categoryId, converted, current } of changes) {
-      const action = current
-        ? updated.has(current.id)
-          ? "updated"
-          : "unchanged"
-        : added-- > 0
+    for (const { categoryId, converted } of changes) {
+      const transaction = refreshed.get(converted.imported_id);
+      const action = !transaction
+        ? "skipped"
+        : added.has(transaction.id)
           ? "imported"
-          : "updated";
+          : updated.has(transaction.id)
+            ? "updated"
+            : "unchanged";
       this.metrics.transactions.inc({ account: mapping.alias, action });
       report[action] += 1;
-      if (categoryId)
+      if (categoryId && transaction && !transaction.category)
         categoryUpdates.push({
           categoryId,
-          importedId: converted.imported_id,
           unchanged: action === "unchanged",
+          transaction,
         });
     }
     await this.applyCategories(mapping, categoryUpdates, report);
@@ -272,15 +275,9 @@ export class SyncEngine {
     updates: CategoryUpdate[],
     report: SyncCounts,
   ): Promise<void> {
-    if (!updates.length) return;
-    // Read once after import rules have run, including any date or category edits.
-    const refreshed = await this.existingTransactions(mapping);
-    for (const update of updates) {
-      const transaction = refreshed.get(update.importedId);
-      if (!transaction || transaction.category) continue;
-      await this.actual.updateTransaction(transaction.id, { category: update.categoryId });
-      transaction.category = update.categoryId;
-      if (update.unchanged) {
+    for (const { categoryId, transaction, unchanged } of updates) {
+      await this.actual.updateTransaction(transaction.id, { category: categoryId });
+      if (unchanged) {
         report.unchanged -= 1;
         report.updated += 1;
       }
@@ -321,11 +318,11 @@ export class SyncEngine {
   /** Read all history: settlement and Actual rules can move dates outside the Up window. */
   private async existingTransactions(
     mapping: AccountMapping,
+    importedIds?: string[],
   ): Promise<Map<string, ActualTransaction>> {
     const values = await this.actual.getTransactions(
       mapping.actualAccountId,
-      HISTORY_START,
-      END_DATE,
+      importedIds ? { $oneof: importedIds } : { $like: `${IMPORT_PREFIX}%` },
     );
     return new Map(
       values
@@ -463,6 +460,7 @@ function emptyCounts(): SyncCounts {
     failed: 0,
     imported: 0,
     inspected: 0,
+    skipped: 0,
     unchanged: 0,
     updated: 0,
   };

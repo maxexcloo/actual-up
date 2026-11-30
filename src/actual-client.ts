@@ -1,7 +1,12 @@
 import { Worker } from "node:worker_threads";
 import type { AppConfig } from "./config.js";
 import { ConfigError } from "./errors.js";
-import type { ActualClient, ActualImportTransaction, ActualTransaction } from "./types.js";
+import type {
+  ActualClient,
+  ActualImportedIdFilter,
+  ActualImportTransaction,
+  ActualTransaction,
+} from "./types.js";
 
 /** One worker owns Actual's synchronous database work; the web thread stays responsive. */
 export class ActualBudgetClient implements ActualClient {
@@ -101,8 +106,8 @@ export class ActualBudgetClient implements ActualClient {
   getPayees() {
     return this.call("getPayees");
   }
-  getTransactions(accountId: string, startDate: string, endDate: string) {
-    return this.call("getTransactions", accountId, startDate, endDate);
+  getTransactions(accountId: string, importedId: ActualImportedIdFilter) {
+    return this.call("getTransactions", accountId, importedId);
   }
   importTransactions(accountId: string, transactions: ActualImportTransaction[]) {
     return this.call("importTransactions", accountId, transactions);

@@ -33,6 +33,7 @@ export type SyncCounts = {
   failed: number;
   imported: number;
   inspected: number;
+  skipped: number;
   unchanged: number;
   updated: number;
 };

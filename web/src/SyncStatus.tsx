@@ -270,6 +270,7 @@ function JobResultDetails({ result }: { result: JobResult }) {
               ? ((entry.issue && accountIssues[entry.issue]) ??
                 "Sync failed; test connections and retry.")
               : `${entry.imported} ${preview ? "would import" : "imported"}, ${entry.updated} ${preview ? "would update" : "updated"}, ${entry.unchanged} unchanged, ${entry.deleted} ${preview ? "would delete" : "deleted"}`}
+            {entry.skipped ? ` · ${entry.skipped} skipped` : ""}
             {entry.conflicts ? ` · ${entry.conflicts} protected deletion conflicts` : ""}
           </List.Item>
         ))}

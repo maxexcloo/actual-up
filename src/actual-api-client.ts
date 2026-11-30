@@ -9,6 +9,7 @@ import type {
   ActualAccount,
   ActualCategory,
   ActualClient,
+  ActualImportedIdFilter,
   ActualImportResult,
   ActualImportTransaction,
   ActualPayee,
@@ -89,11 +90,17 @@ export class ActualApiClient implements ActualClient {
 
   async getTransactions(
     accountId: string,
-    startDate: string,
-    endDate: string,
+    importedId: ActualImportedIdFilter,
   ): Promise<ActualTransaction[]> {
     await this.open();
-    return api.getTransactions(accountId, startDate, endDate);
+    const { data } = (await api.aqlQuery(
+      api
+        .q("transactions")
+        .filter({ account: accountId, imported_id: importedId })
+        .select("*")
+        .options({ splits: "grouped" }),
+    )) as { data: ActualTransaction[] };
+    return data;
   }
 
   async importTransactions(

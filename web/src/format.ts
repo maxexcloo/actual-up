@@ -96,6 +96,7 @@ export const reportFields = [
   "imported",
   "updated",
   "unchanged",
+  "skipped",
   "deleted",
   "conflicts",
   "failed",
